@@ -31,7 +31,8 @@ async def _fetch(client: httpx.AsyncClient, url: str, params: dict) -> dict:
     await _rate_limiter.acquire()
     log.debug("Finnhub request: %s params=%s", url, params)
     try:
-        resp = await client.get(url, params=params, headers=_headers(), timeout=10)
+        # Key sent as the documented `token` query parameter.
+        resp = await client.get(url, params={**params, "token": FINNHUB_API_KEY}, timeout=10)
         resp.raise_for_status()
         return resp.json()
     except httpx.TimeoutException:

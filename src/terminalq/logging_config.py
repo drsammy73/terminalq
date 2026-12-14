@@ -25,3 +25,8 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
 
 
 log = setup_logging()
+
+# httpx logs full request URLs at INFO, which would include API keys sent as
+# query parameters (Finnhub token, FRED api_key). Keep those out of logs.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)

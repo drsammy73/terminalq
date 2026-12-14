@@ -7,7 +7,7 @@ from terminalq.config import PORTFOLIO_DIR
 from terminalq.logging_config import log
 
 # Required columns for holdings table
-REQUIRED_COLUMNS = {"symbol", "shares", "market value"}
+REQUIRED_COLUMNS = {"symbol", "shares", "market_value"}  # canonical names (COLUMN_ALIASES values)
 # Column name aliases (lowercase → canonical)
 COLUMN_ALIASES = {
     "symbol": "symbol",

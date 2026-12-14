@@ -155,3 +155,21 @@ def test_unique_symbols(holdings_md):
             ]
             symbols = get_unique_symbols()
     assert symbols == ["AAPL", "GOOG", "MSFT", "VTI"]
+
+
+def test_valid_holdings_table_logs_no_missing_column_warning(tmp_path, caplog):
+    """A complete table must not trigger the missing-columns warning."""
+    md = tmp_path / "portfolio-holdings.md"
+    md.write_text("## Brokerage\n\n| Symbol | Shares | Market Value |\n|---|---|---|\n| VTI | 10 | 3000.00 |\n")
+    with caplog.at_level("WARNING", logger="terminalq"):
+        holdings, _ = _parse_holdings_md(md)
+    assert holdings[0]["market_value"] == 3000.0
+    assert "Missing required columns" not in caplog.text
+
+
+def test_missing_market_value_column_is_reported(tmp_path, caplog):
+    md = tmp_path / "portfolio-holdings.md"
+    md.write_text("## Brokerage\n\n| Symbol | Shares |\n|---|---|\n| VTI | 10 |\n")
+    with caplog.at_level("WARNING", logger="terminalq"):
+        _parse_holdings_md(md)
+    assert "market_value" in caplog.text

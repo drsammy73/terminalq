@@ -433,8 +433,11 @@ async def terminalq_chart_allocation() -> str:
     if "error" in alloc:
         return json.dumps(alloc, indent=2)
 
-    by_class = alloc.get("by_asset_class", {})
-    categories = {k: v.get("value", 0) for k, v in by_class.items()}
+    # Sum exact holding values per asset class (by_asset_class holds rounded percentages).
+    categories: dict[str, float] = {}
+    for h in alloc.get("holdings", []):
+        cls = h.get("asset_class", "Unclassified")
+        categories[cls] = categories.get(cls, 0.0) + h.get("market_value", 0.0)
     chart = charts.allocation_pie(categories, title="Portfolio Allocation by Asset Class")
     return f"```\n{chart}\n```"
 

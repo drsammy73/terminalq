@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import io
+from datetime import date, timedelta
 
 import httpx
 
@@ -73,9 +74,21 @@ async def _fetch_api(client: httpx.AsyncClient, series_id: str, limit: int) -> t
 async def _fetch_csv(client: httpx.AsyncClient, series_id: str, limit: int) -> tuple[list[dict], dict]:
     """Fetch observations (newest first) from FRED's public CSV download (no key needed).
 
-    The CSV carries no title/units metadata, so the info dict is empty.
+    Requests a window just long enough for `limit` observations of even an
+    annual series, and retries with the full history if that window is short
+    (e.g. a discontinued series). The CSV carries no title/units metadata, so
+    the info dict is empty.
     """
-    resp = await client.get(CSV_URL, params={"id": series_id}, timeout=15)
+    start = date.today() - timedelta(days=(limit + 1) * 366)
+    observations = await _csv_observations(client, series_id, {"cosd": start.isoformat()})
+    if len(observations) < limit:
+        observations = await _csv_observations(client, series_id, {})
+    return observations[:limit], {}
+
+
+async def _csv_observations(client: httpx.AsyncClient, series_id: str, extra: dict) -> list[dict]:
+    """Download one FRED CSV and return parsed observations, newest first."""
+    resp = await client.get(CSV_URL, params={"id": series_id, **extra}, timeout=15)
     resp.raise_for_status()
     rows = list(csv.reader(io.StringIO(resp.text)))
     if not rows or len(rows[0]) < 2 or rows[0][1].strip().upper() != series_id.upper():
@@ -83,7 +96,7 @@ async def _fetch_csv(client: httpx.AsyncClient, series_id: str, limit: int) -> t
         raise ValueError(f"Unknown FRED series: {series_id}")
     raw = [{"date": r[0], "value": r[1]} for r in rows[1:] if len(r) >= 2]
     raw.reverse()
-    return _parse_observations(raw)[:limit], {}
+    return _parse_observations(raw)
 
 
 def _parse_observations(raw: list[dict]) -> list[dict]:

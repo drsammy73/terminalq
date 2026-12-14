@@ -78,13 +78,25 @@ def _parse_etf_classifications() -> dict[str, dict]:
     return classifications
 
 
+def _holdings_fingerprint() -> str:
+    """Changes whenever holdings or classifications change, so cached results refresh."""
+    parts = []
+    for name in ("portfolio-holdings.md", "etf-classifications.md"):
+        try:
+            stat = (PORTFOLIO_DIR / name).stat()
+            parts.append(f"{int(stat.st_mtime)}_{stat.st_size}")
+        except OSError:
+            parts.append("none")
+    return "_".join(parts)
+
+
 def compute_allocation() -> dict:
     """Compute portfolio allocation breakdown by asset class and region.
 
     Returns:
         Dict with breakdowns by asset_class, region, sub_class, and per-holding details.
     """
-    cache_key = "allocation_analysis"
+    cache_key = f"allocation_analysis_{_holdings_fingerprint()}"
     cached = cache.get(cache_key)
     if cached:
         log.debug("Cache hit: %s", cache_key)
@@ -101,7 +113,7 @@ def compute_allocation() -> dict:
     symbol_names: dict[str, str] = {}
     for h in holdings:
         sym = h["symbol"]
-        val = h.get("market_value", 0)
+        val = h.get("market_value", 0) or 0
         symbol_values[sym] = symbol_values.get(sym, 0) + val
         if not symbol_names.get(sym):
             symbol_names[sym] = h.get("name", "")
@@ -117,8 +129,9 @@ def compute_allocation() -> dict:
     unclassified: list[str] = []
     holding_details = []
 
+    # Accumulate unrounded weights; round only for output so group totals add up.
     for sym, value in sorted(symbol_values.items(), key=lambda x: -x[1]):
-        pct = round(value / total_value * 100, 2)
+        pct = value / total_value * 100
         classification = classifications.get(sym, {})
         asset_class = classification.get("asset_class", "Unclassified")
         region = classification.get("region", "Unknown")
@@ -127,17 +140,17 @@ def compute_allocation() -> dict:
         if not classification:
             unclassified.append(sym)
 
-        by_asset_class[asset_class] = round(by_asset_class.get(asset_class, 0) + pct, 2)
-        by_region[region] = round(by_region.get(region, 0) + pct, 2)
+        by_asset_class[asset_class] = by_asset_class.get(asset_class, 0.0) + pct
+        by_region[region] = by_region.get(region, 0.0) + pct
         if sub_class:
-            by_sub_class[sub_class] = round(by_sub_class.get(sub_class, 0) + pct, 2)
+            by_sub_class[sub_class] = by_sub_class.get(sub_class, 0.0) + pct
 
         holding_details.append(
             {
                 "symbol": sym,
                 "name": symbol_names.get(sym, ""),
                 "market_value": round(value, 2),
-                "weight_pct": pct,
+                "weight_pct": round(pct, 2),
                 "asset_class": asset_class,
                 "region": region,
                 "sub_class": sub_class,
@@ -145,9 +158,12 @@ def compute_allocation() -> dict:
         )
 
     # Sort breakdowns by weight descending
-    by_asset_class_sorted = dict(sorted(by_asset_class.items(), key=lambda x: -x[1]))
-    by_region_sorted = dict(sorted(by_region.items(), key=lambda x: -x[1]))
-    by_sub_class_sorted = dict(sorted(by_sub_class.items(), key=lambda x: -x[1]))
+    def _ranked(groups: dict[str, float]) -> dict[str, float]:
+        return {k: round(v, 2) for k, v in sorted(groups.items(), key=lambda x: -x[1])}
+
+    by_asset_class_sorted = _ranked(by_asset_class)
+    by_region_sorted = _ranked(by_region)
+    by_sub_class_sorted = _ranked(by_sub_class)
 
     result = {
         "total_value": round(total_value, 2),

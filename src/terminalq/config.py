@@ -64,3 +64,15 @@ CACHE_TTL_ALLOCATION = 86400  # 24 hours for allocation analysis
 
 # --- Monthly API budgets ---
 BRAVE_MONTHLY_LIMIT = 2000  # Brave Search free tier: 2000 calls/month
+
+# --- Risk analytics ---
+# Annualized risk-free rate used when the live 3-month T-bill rate (FRED DTB3)
+# cannot be fetched. Override with the RISK_FREE_RATE env var (e.g. 0.043).
+RISK_FREE_RATE_DEFAULT = float(os.environ.get("RISK_FREE_RATE", "0.045"))
+RISK_FREE_SERIES = "DTB3"  # FRED 3-month Treasury bill, secondary market, percent
+TRADING_DAYS_PER_YEAR = 252
+RISK_BENCHMARK = "SPY"
+RISK_MIN_OBSERVATIONS = 20  # minimum daily returns for any risk statistic
+VAR_CONFIDENCE = 0.95
+# Holdings treated as cash: excluded from return/risk series.
+CASH_SYMBOLS = frozenset({"CASH", "FDRXX", "SPAXX", "SWVXX", "VMFXX"})

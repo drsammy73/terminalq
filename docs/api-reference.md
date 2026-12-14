@@ -207,6 +207,47 @@ Get RSU vesting schedule from ~/.terminalq/rsu-schedule.md.
 
 ---
 
+### terminalq_get_risk_metrics
+
+Portfolio risk analytics over a historical window.
+
+| Argument | Type | Required | Default | Description |
+|----------|------|----------|---------|-------------|
+| `period` | str | no | `"1y"` | History window: `3mo`, `6mo`, `1y`, `2y`, `5y` |
+
+**Return JSON:**
+
+```json
+{
+  "period": "1y", "start_date": "2025-12-15", "end_date": "2026-12-12", "data_points": 250,
+  "symbols_analyzed": 12, "total_symbols": 12, "missing_symbols": [], "weight_analyzed_pct": 100.0,
+  "total_return": 0.142, "annual_return": 0.1445, "annual_volatility": 0.161,
+  "sharpe_ratio": 0.6512, "sortino_ratio": 0.9433, "max_drawdown": 0.1187,
+  "var_95": -0.0161, "cvar_95": -0.0234,
+  "beta_vs_spy": 0.9721, "benchmark": "SPY", "beta_observations": 250,
+  "risk_free_rate": 0.0425, "risk_free_source": "FRED DTB3 (2026-12-10)",
+  "methodology": "...", "source": "analytics"
+}
+```
+
+**Methodology:**
+
+- Daily simple returns, **aligned by calendar date**. A holding with a shorter history joins on the dates it traded; weights are renormalized over the holdings that traded each day.
+- Weights are current market values (cash and money-market symbols in `CASH_SYMBOLS` excluded). This is a current-weights backtest: it does not model past trades or rebalancing.
+- **Sharpe** = mean daily excess return / stdev of daily excess return × √252.
+- **Sortino** = mean daily excess return / downside deviation × √252, with downside deviation = √(Σ min(0, excess)² / N) over all N days (Sortino & Price). `null` when there were no losing days.
+- **Max drawdown**: largest peak-to-trough fall of the equity curve, as a positive fraction.
+- **VaR / CVaR (95%)**: historical, one-day, as returns (negative = loss). CVaR (expected shortfall) is the mean of the worst 5% of days.
+- **Beta**: cov(portfolio, SPY) / var(SPY) over dates both traded.
+- **Risk-free rate**: latest FRED 3-month T-bill (`DTB3`); falls back to `RISK_FREE_RATE` (default 4.5%) and reports `risk_free_source: "default"`.
+
+Check `missing_symbols` and `weight_analyzed_pct`: holdings without price history are left out of the statistics.
+
+**Data source:** Yahoo Finance (via the historical provider), FRED
+**Cache TTL:** 6 hours, refreshed immediately when `portfolio-holdings.md` changes
+
+---
+
 ## Research & Fundamentals
 
 ### terminalq_get_company_profile

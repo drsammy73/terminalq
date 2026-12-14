@@ -8,8 +8,8 @@ import time
 from mcp.server.fastmcp import FastMCP
 
 from terminalq import audit, charts, usage_tracker
-from terminalq.config import BRAVE_MONTHLY_LIMIT
 from terminalq.analytics import allocation, risk
+from terminalq.config import BRAVE_MONTHLY_LIMIT, CASH_SYMBOLS
 from terminalq.logging_config import log
 from terminalq.providers import coingecko, edgar, finnhub, fred, historical, portfolio, screener, search, technical
 
@@ -137,7 +137,7 @@ async def terminalq_get_portfolio_live() -> str:
 
     symbols = portfolio.get_unique_symbols()
     # Filter out non-equity symbols (CASH, money market funds)
-    equity_symbols = [s for s in symbols if s not in ("CASH", "FDRXX")]
+    equity_symbols = [s for s in symbols if s not in CASH_SYMBOLS]
     quotes = await finnhub.get_quotes_batch(equity_symbols)
     quote_map = {q["symbol"]: q for q in quotes if "error" not in q}
 

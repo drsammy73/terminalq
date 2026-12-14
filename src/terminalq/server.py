@@ -4,12 +4,13 @@ import functools
 import inspect
 import json
 import time
+from datetime import date
 
 from mcp.server.fastmcp import FastMCP
 
 from terminalq import audit, charts, usage_tracker
-from terminalq.config import BRAVE_MONTHLY_LIMIT
 from terminalq.analytics import allocation, risk
+from terminalq.config import BRAVE_MONTHLY_LIMIT, CASH_SYMBOLS
 from terminalq.logging_config import log
 from terminalq.providers import coingecko, edgar, finnhub, fred, historical, portfolio, screener, search, technical
 
@@ -137,7 +138,7 @@ async def terminalq_get_portfolio_live() -> str:
 
     symbols = portfolio.get_unique_symbols()
     # Filter out non-equity symbols (CASH, money market funds)
-    equity_symbols = [s for s in symbols if s not in ("CASH", "FDRXX")]
+    equity_symbols = [s for s in symbols if s not in CASH_SYMBOLS]
     quotes = await finnhub.get_quotes_batch(equity_symbols)
     quote_map = {q["symbol"]: q for q in quotes if "error" not in q}
 
@@ -149,7 +150,11 @@ async def terminalq_get_portfolio_live() -> str:
         sym = h["symbol"]
         q = quote_map.get(sym, {})
         live_price = q.get("current_price")
-        if live_price and h["shares"]:
+        if sym in CASH_SYMBOLS:
+            live_value = h["market_value"]
+            daily_change = 0
+            price_source = "cash"
+        elif live_price and h["shares"]:
             live_value = live_price * h["shares"]
             daily_change = (q.get("change") or 0) * h["shares"]
             price_source = "live"
@@ -377,7 +382,8 @@ async def terminalq_chart_price(symbol: str, period: str = "6mo", chart_type: st
         chart = charts.candlestick_chart(prices, title=title)
     else:
         closes = [p["close"] for p in prices]
-        labels = [p["date"][5:] for p in prices]  # MM-DD
+        span_days = (date.fromisoformat(prices[-1]["date"]) - date.fromisoformat(prices[0]["date"])).days
+        labels = [p["date"] if span_days > 366 else p["date"][5:] for p in prices]  # MM-DD within a year
         chart = charts.line_chart(closes, labels=labels, title=title)
 
     first, last = prices[0]["close"], prices[-1]["close"]
@@ -409,19 +415,25 @@ async def terminalq_chart_comparison(symbols: str, period: str = "1y") -> str:
         return_exceptions=True,
     )
 
-    series = {}
+    closes_by_symbol: dict[str, dict[str, float]] = {}
     for sym, result in zip(symbol_list, results):
-        if isinstance(result, Exception) or (isinstance(result, dict) and "error" in result):
+        if isinstance(result, BaseException) or (isinstance(result, dict) and "error" in result):
             continue
-        prices = result.get("prices", [])
-        if prices:
-            series[sym] = [p["close"] for p in prices]
+        closes = {p["date"]: p["close"] for p in result.get("prices", []) if p.get("close") is not None}
+        if closes:
+            closes_by_symbol[sym] = closes
 
-    if len(series) < 2:
+    if len(closes_by_symbol) < 2:
         return json.dumps({"error": "Need at least 2 symbols with data"})
 
-    title = f"{' vs '.join(series.keys())} — {period} % Return"
-    chart = charts.comparison_chart(series, title=title)
+    # Compare over the dates every symbol traded, so all lines start on the same day.
+    common = sorted(set.intersection(*(set(c) for c in closes_by_symbol.values())))
+    if len(common) < 2:
+        return json.dumps({"error": "Symbols have no overlapping trading dates", "symbols": list(closes_by_symbol)})
+    series = {sym: [closes[d] for d in common] for sym, closes in closes_by_symbol.items()}
+
+    title = f"{' vs '.join(series.keys())} — {period} % Return ({common[0]} to {common[-1]})"
+    chart = charts.comparison_chart(series, labels=common, title=title)
     return f"```\n{chart}\n```"
 
 
@@ -433,8 +445,11 @@ async def terminalq_chart_allocation() -> str:
     if "error" in alloc:
         return json.dumps(alloc, indent=2)
 
-    by_class = alloc.get("by_asset_class", {})
-    categories = {k: v.get("value", 0) for k, v in by_class.items()}
+    # Sum exact holding values per asset class (by_asset_class holds rounded percentages).
+    categories: dict[str, float] = {}
+    for h in alloc.get("holdings", []):
+        cls = h.get("asset_class", "Unclassified")
+        categories[cls] = categories.get(cls, 0.0) + h.get("market_value", 0.0)
     chart = charts.allocation_pie(categories, title="Portfolio Allocation by Asset Class")
     return f"```\n{chart}\n```"
 

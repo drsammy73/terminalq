@@ -1,7 +1,24 @@
-"""Portfolio risk analytics — Sharpe, Sortino, max drawdown, VaR, beta.
+"""Portfolio risk analytics — Sharpe, Sortino, max drawdown, VaR/CVaR, beta.
 
-Uses only stdlib math/statistics for calculations. Fetches historical data
-via the historical provider and portfolio holdings from the portfolio provider.
+Uses only stdlib math/statistics. Price histories come from the historical
+provider and holdings from the portfolio provider.
+
+Methodology (all statistics on daily simple returns):
+
+- Returns are aligned by calendar date. Each symbol's return on a date is its
+  close that day over its previous close. The portfolio return on a date is the
+  weighted average of the symbols that traded that day, with weights
+  renormalized over those symbols (current-weights backtest; no rebalancing
+  drift).
+- Sharpe: mean daily excess return / stdev of daily excess return, x sqrt(252).
+- Sortino: mean daily excess return / target downside deviation, x sqrt(252).
+  Downside deviation = sqrt(sum(min(0, excess)^2) / N) over ALL N days
+  (Sortino & Price, 1994), not only the losing days.
+- VaR/CVaR: historical, one-day, at VAR_CONFIDENCE. Reported as returns
+  (negative = loss). CVaR is the mean return of the days at or beyond VaR.
+- Beta: cov(portfolio, benchmark) / var(benchmark) over dates both traded.
+- Risk-free rate: latest FRED 3-month T-bill (DTB3); falls back to
+  RISK_FREE_RATE_DEFAULT.
 """
 
 import asyncio
@@ -9,22 +26,65 @@ import math
 import statistics
 
 from terminalq import cache
-from terminalq.config import CACHE_TTL_RISK
+from terminalq.config import (
+    CACHE_TTL_RISK,
+    CASH_SYMBOLS,
+    PORTFOLIO_DIR,
+    RISK_BENCHMARK,
+    RISK_FREE_RATE_DEFAULT,
+    RISK_FREE_SERIES,
+    RISK_MIN_OBSERVATIONS,
+    TRADING_DAYS_PER_YEAR,
+    VAR_CONFIDENCE,
+)
 from terminalq.logging_config import log
-from terminalq.providers import historical, portfolio
+from terminalq.providers import fred, historical, portfolio
 
-# Risk-free rate assumption (annualized, approx current T-bill rate)
-RISK_FREE_RATE = 0.045
-
-# Trading days per year
-TRADING_DAYS = 252
+# Kept for backward compatibility with callers that imported these names.
+RISK_FREE_RATE = RISK_FREE_RATE_DEFAULT
+TRADING_DAYS = TRADING_DAYS_PER_YEAR
 
 
 def _daily_returns(prices: list[float]) -> list[float]:
-    """Compute daily returns from a list of closing prices (oldest first)."""
+    """Compute simple daily returns from closing prices (oldest first)."""
     if len(prices) < 2:
         return []
-    return [(prices[i] / prices[i - 1]) - 1.0 for i in range(1, len(prices))]
+    return [(prices[i] / prices[i - 1]) - 1.0 for i in range(1, len(prices)) if prices[i - 1] != 0]
+
+
+def _dated_returns(bars: list[tuple[str, float]]) -> dict[str, float]:
+    """Map date -> simple return from (date, close) bars in any order."""
+    ordered = sorted((d, c) for d, c in bars if c is not None)
+    out: dict[str, float] = {}
+    for (_, prev), (date, close) in zip(ordered, ordered[1:]):
+        if prev:
+            out[date] = close / prev - 1.0
+    return out
+
+
+def _portfolio_returns(
+    symbol_returns: dict[str, dict[str, float]], weights: dict[str, float]
+) -> tuple[list[str], list[float]]:
+    """Weighted portfolio return per date, renormalizing over symbols that traded.
+
+    Returns (dates ascending, returns).
+    """
+    all_dates = sorted({d for rets in symbol_returns.values() for d in rets})
+    dates: list[str] = []
+    returns: list[float] = []
+    for d in all_dates:
+        num = 0.0
+        den = 0.0
+        for sym, rets in symbol_returns.items():
+            r = rets.get(d)
+            if r is not None:
+                w = weights.get(sym, 0.0)
+                num += w * r
+                den += w
+        if den > 0:
+            dates.append(d)
+            returns.append(num / den)
+    return dates, returns
 
 
 def _sharpe_ratio(returns: list[float], risk_free_daily: float) -> float | None:
@@ -32,81 +92,117 @@ def _sharpe_ratio(returns: list[float], risk_free_daily: float) -> float | None:
     if len(returns) < 2:
         return None
     excess = [r - risk_free_daily for r in returns]
-    avg = statistics.mean(excess)
     std = statistics.stdev(excess)
     if std == 0:
         return None
-    return round((avg / std) * math.sqrt(TRADING_DAYS), 4)
+    return round(statistics.mean(excess) / std * math.sqrt(TRADING_DAYS_PER_YEAR), 4)
 
 
 def _sortino_ratio(returns: list[float], risk_free_daily: float) -> float | None:
-    """Annualized Sortino ratio (downside deviation only)."""
+    """Annualized Sortino ratio using target downside deviation over all periods.
+
+    Returns None when there are fewer than two returns or no downside at all
+    (the ratio is unbounded).
+    """
     if len(returns) < 2:
         return None
     excess = [r - risk_free_daily for r in returns]
-    avg = statistics.mean(excess)
-    downside = [r for r in excess if r < 0]
-    if len(downside) < 2:
+    downside_sq = sum(min(0.0, e) ** 2 for e in excess)
+    if downside_sq == 0:
         return None
-    downside_std = math.sqrt(sum(d**2 for d in downside) / len(downside))
-    if downside_std == 0:
-        return None
-    return round((avg / downside_std) * math.sqrt(TRADING_DAYS), 4)
+    downside_dev = math.sqrt(downside_sq / len(excess))
+    return round(statistics.mean(excess) / downside_dev * math.sqrt(TRADING_DAYS_PER_YEAR), 4)
 
 
 def _max_drawdown(prices: list[float]) -> float | None:
-    """Maximum drawdown from peak (oldest to newest prices)."""
+    """Maximum peak-to-trough decline as a positive fraction (oldest first)."""
     if len(prices) < 2:
         return None
     peak = prices[0]
     max_dd = 0.0
     for price in prices:
-        if price > peak:
-            peak = price
-        dd = (peak - price) / peak
-        if dd > max_dd:
-            max_dd = dd
+        peak = max(peak, price)
+        if peak > 0:
+            max_dd = max(max_dd, (peak - price) / peak)
     return round(max_dd, 4)
 
 
-def _var_95(returns: list[float]) -> float | None:
-    """Value at Risk at 95% confidence (historical method)."""
-    if len(returns) < 20:
+def _tail(returns: list[float], confidence: float) -> list[float]:
+    """Worst (1 - confidence) share of returns, at least one observation."""
+    # round() guards against float error: 100 * (1 - 0.95) == 5.000000000000004
+    k = max(1, math.ceil(round(len(returns) * (1.0 - confidence), 9)))
+    return sorted(returns)[:k]
+
+
+def _var(returns: list[float], confidence: float = VAR_CONFIDENCE) -> float | None:
+    """Historical one-day Value at Risk as a return (negative = loss)."""
+    if len(returns) < RISK_MIN_OBSERVATIONS:
         return None
-    sorted_returns = sorted(returns)
-    idx = int(len(sorted_returns) * 0.05)
-    return round(sorted_returns[idx], 4)
+    return round(_tail(returns, confidence)[-1], 4)
+
+
+def _cvar(returns: list[float], confidence: float = VAR_CONFIDENCE) -> float | None:
+    """Historical one-day Conditional VaR (expected shortfall) as a return."""
+    if len(returns) < RISK_MIN_OBSERVATIONS:
+        return None
+    return round(statistics.mean(_tail(returns, confidence)), 4)
+
+
+def _var_95(returns: list[float]) -> float | None:
+    """Historical one-day VaR at 95% (kept for backward compatibility)."""
+    return _var(returns, 0.95)
 
 
 def _beta(portfolio_returns: list[float], benchmark_returns: list[float]) -> float | None:
-    """Beta of portfolio vs benchmark."""
+    """Beta of portfolio vs benchmark; inputs must already be date-aligned."""
     n = min(len(portfolio_returns), len(benchmark_returns))
-    if n < 20:
+    if n < RISK_MIN_OBSERVATIONS:
         return None
     pr = portfolio_returns[:n]
     br = benchmark_returns[:n]
-    mean_pr = statistics.mean(pr)
-    mean_br = statistics.mean(br)
-    cov = sum((pr[i] - mean_pr) * (br[i] - mean_br) for i in range(n)) / (n - 1)
     var_br = statistics.variance(br)
     if var_br == 0:
         return None
+    mean_pr = statistics.mean(pr)
+    mean_br = statistics.mean(br)
+    cov = sum((p - mean_pr) * (b - mean_br) for p, b in zip(pr, br)) / (n - 1)
     return round(cov / var_br, 4)
+
+
+async def _risk_free_rate() -> tuple[float, str]:
+    """Latest annualized 3-month T-bill rate, or the configured default."""
+    try:
+        result = await fred.get_series(RISK_FREE_SERIES, limit=1)
+    except Exception as e:  # providers should not raise, but never fail risk on this
+        log.warning("Risk-free rate fetch raised: %s", e)
+        result = {"error": str(e)}
+    value = result.get("latest_value") if isinstance(result, dict) else None
+    if isinstance(value, (int, float)) and 0 <= value < 25:
+        return round(value / 100.0, 5), f"FRED {RISK_FREE_SERIES} ({result.get('latest_date')})"
+    return RISK_FREE_RATE_DEFAULT, "default"
+
+
+def _holdings_fingerprint() -> str:
+    """Changes whenever the holdings file changes, so cached results refresh."""
+    path = PORTFOLIO_DIR / "portfolio-holdings.md"
+    try:
+        stat = path.stat()
+    except OSError:
+        return "none"
+    return f"{int(stat.st_mtime)}_{stat.st_size}"
 
 
 async def compute_portfolio_risk(period: str = "1y") -> dict:
     """Compute portfolio risk metrics.
 
-    Loads portfolio holdings, fetches historical prices for all equity symbols,
-    computes weighted daily portfolio returns, then calculates risk metrics.
-
     Args:
         period: Historical period for analysis (default "1y").
 
     Returns:
-        Dict with Sharpe, Sortino, max drawdown, VaR(95%), beta vs SPY.
+        Dict with annual return/volatility, Sharpe, Sortino, max drawdown,
+        one-day VaR and CVaR, beta vs the benchmark, and data-quality fields.
     """
-    cache_key = f"risk_metrics_{period}"
+    cache_key = f"risk_metrics_{period}_{_holdings_fingerprint()}"
     cached = cache.get(cache_key)
     if cached:
         log.debug("Cache hit: %s", cache_key)
@@ -116,112 +212,93 @@ async def compute_portfolio_risk(period: str = "1y") -> dict:
     if not holdings:
         return {"error": "No portfolio holdings found", "source": "analytics"}
 
-    # Aggregate holdings by symbol and compute weights
     symbol_values: dict[str, float] = {}
     for h in holdings:
         sym = h["symbol"]
-        val = h.get("market_value", 0)
-        if sym in ("CASH", "FDRXX") or val <= 0:
+        val = h.get("market_value", 0) or 0
+        if sym in CASH_SYMBOLS or val <= 0:
             continue
-        symbol_values[sym] = symbol_values.get(sym, 0) + val
+        symbol_values[sym] = symbol_values.get(sym, 0.0) + val
 
     total_value = sum(symbol_values.values())
     if total_value <= 0:
         return {"error": "Portfolio has no equity value", "source": "analytics"}
 
     weights = {sym: val / total_value for sym, val in symbol_values.items()}
-    equity_symbols = list(symbol_values.keys())
-
-    # Fetch historical data for all equity symbols + SPY (benchmark)
-    all_symbols = equity_symbols + ["SPY"]
+    equity_symbols = list(symbol_values)
+    all_symbols = equity_symbols + ([RISK_BENCHMARK] if RISK_BENCHMARK not in symbol_values else [])
     log.info("Fetching historical data for %d symbols for risk analysis", len(all_symbols))
 
-    hist_results = await asyncio.gather(
-        *[historical.get_historical(sym, period=period, interval="1d") for sym in all_symbols],
-        return_exceptions=True,
+    hist_results, (rf_annual, rf_source) = await asyncio.gather(
+        asyncio.gather(
+            *[historical.get_historical(sym, period=period, interval="1d") for sym in all_symbols],
+            return_exceptions=True,
+        ),
+        _risk_free_rate(),
     )
 
-    # Extract closing prices per symbol (oldest first)
-    symbol_prices: dict[str, list[float]] = {}
+    symbol_returns: dict[str, dict[str, float]] = {}
     for sym, result in zip(all_symbols, hist_results):
         if isinstance(result, BaseException):
             log.warning("Failed to fetch historical for %s: %s", sym, result)
             continue
-        if isinstance(result, dict) and "error" not in result:
-            prices_list = result.get("prices", [])
-            if prices_list:
-                # prices are returned newest first in some providers; ensure oldest first
-                closes = [p["close"] for p in prices_list]
-                # Check if oldest first (first date < last date)
-                dates = [p["date"] for p in prices_list]
-                if dates and dates[0] > dates[-1]:
-                    closes = list(reversed(closes))
-                symbol_prices[sym] = closes
-
-    if not symbol_prices:
-        return {"error": "Could not fetch historical data for any holdings", "source": "analytics"}
-
-    # Compute daily returns per symbol
-    symbol_returns: dict[str, list[float]] = {}
-    for sym, prices in symbol_prices.items():
-        rets = _daily_returns(prices)
+        if not isinstance(result, dict) or "error" in result:
+            continue
+        bars = [(p["date"], p["close"]) for p in result.get("prices", []) if "date" in p and "close" in p]
+        rets = _dated_returns(bars)
         if rets:
             symbol_returns[sym] = rets
 
-    # Find minimum return series length across portfolio symbols
-    portfolio_symbols_with_data = [s for s in equity_symbols if s in symbol_returns]
-    if not portfolio_symbols_with_data:
+    held = {s: symbol_returns[s] for s in equity_symbols if s in symbol_returns}
+    if not held:
         return {"error": "No historical return data for portfolio symbols", "source": "analytics"}
 
-    min_len = min(len(symbol_returns[s]) for s in portfolio_symbols_with_data)
-
-    # Compute weighted portfolio daily returns
-    portfolio_daily_returns = []
-    for i in range(min_len):
-        day_return = 0.0
-        total_weight = 0.0
-        for sym in portfolio_symbols_with_data:
-            w = weights.get(sym, 0)
-            if i < len(symbol_returns[sym]):
-                day_return += w * symbol_returns[sym][i]
-                total_weight += w
-        if total_weight > 0:
-            portfolio_daily_returns.append(day_return / total_weight)
-
-    if len(portfolio_daily_returns) < 20:
+    dates, port_returns = _portfolio_returns(held, weights)
+    if len(port_returns) < RISK_MIN_OBSERVATIONS:
         return {"error": "Insufficient data points for risk calculation", "source": "analytics"}
 
-    risk_free_daily = RISK_FREE_RATE / TRADING_DAYS
+    risk_free_daily = rf_annual / TRADING_DAYS_PER_YEAR
 
-    # Compute cumulative portfolio prices for drawdown
-    portfolio_prices = [1.0]
-    for r in portfolio_daily_returns:
-        portfolio_prices.append(portfolio_prices[-1] * (1.0 + r))
+    equity_curve = [1.0]
+    for r in port_returns:
+        equity_curve.append(equity_curve[-1] * (1.0 + r))
 
-    # Benchmark returns (SPY)
-    spy_returns = symbol_returns.get("SPY", [])
+    days = len(port_returns)
+    total_return = equity_curve[-1] - 1.0
+    annual_return = (1.0 + total_return) ** (TRADING_DAYS_PER_YEAR / days) - 1.0
+    annual_volatility = statistics.stdev(port_returns) * math.sqrt(TRADING_DAYS_PER_YEAR)
 
-    # Annual return
-    total_return = portfolio_prices[-1] / portfolio_prices[0] - 1.0
-    days = len(portfolio_daily_returns)
-    annual_return = (1.0 + total_return) ** (TRADING_DAYS / days) - 1.0
+    bench = symbol_returns.get(RISK_BENCHMARK, {})
+    paired = [(r, bench[d]) for d, r in zip(dates, port_returns) if d in bench]
+    beta = _beta([p for p, _ in paired], [b for _, b in paired]) if paired else None
 
-    # Volatility (annualized)
-    annual_volatility = statistics.stdev(portfolio_daily_returns) * math.sqrt(TRADING_DAYS)
-
+    analyzed_weight = sum(weights[s] for s in held)
     result = {
         "period": period,
-        "data_points": len(portfolio_daily_returns),
-        "symbols_analyzed": len(portfolio_symbols_with_data),
+        "start_date": dates[0],
+        "end_date": dates[-1],
+        "data_points": days,
+        "symbols_analyzed": len(held),
         "total_symbols": len(equity_symbols),
+        "missing_symbols": sorted(set(equity_symbols) - set(held)),
+        "weight_analyzed_pct": round(analyzed_weight * 100, 2),
+        "total_return": round(total_return, 4),
         "annual_return": round(annual_return, 4),
         "annual_volatility": round(annual_volatility, 4),
-        "sharpe_ratio": _sharpe_ratio(portfolio_daily_returns, risk_free_daily),
-        "sortino_ratio": _sortino_ratio(portfolio_daily_returns, risk_free_daily),
-        "max_drawdown": _max_drawdown(portfolio_prices),
-        "var_95": _var_95(portfolio_daily_returns),
-        "beta_vs_spy": _beta(portfolio_daily_returns, spy_returns[:min_len]) if spy_returns else None,
-        "risk_free_rate": RISK_FREE_RATE,
+        "sharpe_ratio": _sharpe_ratio(port_returns, risk_free_daily),
+        "sortino_ratio": _sortino_ratio(port_returns, risk_free_daily),
+        "max_drawdown": _max_drawdown(equity_curve),
+        "var_95": _var(port_returns, 0.95),
+        "cvar_95": _cvar(port_returns, 0.95),
+        "beta_vs_spy": beta,
+        "benchmark": RISK_BENCHMARK,
+        "beta_observations": len(paired),
+        "risk_free_rate": rf_annual,
+        "risk_free_source": rf_source,
+        "methodology": (
+            "Daily simple returns aligned by date; current weights; Sortino uses downside deviation over "
+            "all days; VaR/CVaR are historical one-day returns (negative = loss)."
+        ),
         "source": "analytics",
     }
     cache.set(cache_key, result, CACHE_TTL_RISK)

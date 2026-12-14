@@ -24,6 +24,7 @@ Create `src/terminalq/providers/your_provider.py`:
 
 ```python
 """YourSource data provider -- description of what it provides."""
+
 import asyncio
 import httpx
 
@@ -96,6 +97,7 @@ CACHE_TTL_YOUR_DATA = 3600  # 1 hour
 ```python
 from terminalq.providers import your_provider
 
+
 @mcp.tool()
 async def terminalq_get_your_data(symbol: str) -> str:
     """Description shown to Claude when deciding which tool to use.
@@ -153,6 +155,7 @@ For API-based providers, use the `RateLimiter` class:
 from terminalq.rate_limiter import RateLimiter
 
 _rate_limiter = RateLimiter(calls_per_minute=60)
+
 
 async def fetch_something():
     await _rate_limiter.acquire()  # blocks until a token is available

@@ -65,7 +65,8 @@ async def test_get_historical_empty():
 
 async def test_get_dividends_with_data():
     """Dividend data is parsed and metrics computed."""
-    dates = pd.to_datetime(["2025-03-01", "2025-06-01", "2025-09-01", "2025-12-01"])
+    end = pd.Timestamp.now().normalize()
+    dates = pd.DatetimeIndex([end - pd.DateOffset(months=m) for m in (9, 6, 3, 0)])
     div_series = pd.Series([0.24, 0.24, 0.24, 0.24], index=dates)
 
     mock_ticker = MagicMock()
@@ -80,8 +81,71 @@ async def test_get_dividends_with_data():
     assert result["symbol"] == "AAPL"
     assert result["annual_dividend"] == 0.96
     assert len(result["dividends"]) == 4
-    assert result["payout_frequency"] == "annual"  # 4 payments / 5 years = 0.8 >= 0.5
+    assert result["payout_frequency"] == "quarterly"  # ~3-month gaps, regardless of window
     assert result["source"] == "yahoo_finance"
+
+
+def _recent_quarterly(tz=None, n=8, amount=0.25):
+    end = pd.Timestamp.now(tz=tz).normalize()
+    dates = pd.DatetimeIndex([end - pd.DateOffset(months=3 * i) for i in range(n)][::-1])
+    return pd.Series([amount] * n, index=dates)
+
+
+async def test_get_dividends_tz_aware_index():
+    """yfinance returns America/New_York tz-aware dates; filtering must not crash."""
+    mock_ticker = MagicMock()
+    mock_ticker.dividends = _recent_quarterly(tz="America/New_York")
+    mock_ticker.fast_info = {"lastPrice": 100.0}
+
+    with patch("terminalq.providers.historical.yfinance.Ticker", return_value=mock_ticker):
+        result = await historical.get_dividends("VTI", years=2)
+
+    assert "error" not in result, result
+    assert result["source"] == "yahoo_finance"
+    assert result["payout_frequency"] == "quarterly"
+    assert len(result["dividends"]) == 8
+
+
+async def test_ttm_dividend_monthly_payer():
+    """Annual dividend is trailing-12-month, not the last 4 payments."""
+    end = pd.Timestamp.now(tz="America/New_York").normalize()
+    dates = pd.DatetimeIndex([end - pd.DateOffset(months=i) for i in range(24)][::-1])
+    mock_ticker = MagicMock()
+    mock_ticker.dividends = pd.Series([0.10] * 24, index=dates)
+    mock_ticker.fast_info = {"lastPrice": 20.0}
+
+    with patch("terminalq.providers.historical.yfinance.Ticker", return_value=mock_ticker):
+        result = await historical.get_dividends("O", years=2)
+
+    assert result["payout_frequency"] == "monthly"
+    assert result["annual_dividend"] == pytest.approx(1.20)  # 12 x 0.10, not 4 x 0.10
+    assert result["dividend_yield"] == pytest.approx(0.06)
+
+
+async def test_ttm_dividend_annual_payer():
+    """An annual payer's TTM is one payment, not four years summed."""
+    end = pd.Timestamp.now().normalize()
+    dates = pd.DatetimeIndex([end - pd.DateOffset(years=i, days=10) for i in range(4)][::-1])
+    mock_ticker = MagicMock()
+    mock_ticker.dividends = pd.Series([2.0] * 4, index=dates)
+    mock_ticker.fast_info = {"lastPrice": 100.0}
+
+    with patch("terminalq.providers.historical.yfinance.Ticker", return_value=mock_ticker):
+        result = await historical.get_dividends("XYZ", years=5)
+
+    assert result["payout_frequency"] == "annual"
+    assert result["annual_dividend"] == pytest.approx(2.0)
+
+
+def test_payout_frequency_classification():
+    day = pd.Timedelta(days=1)
+    t0 = pd.Timestamp("2025-01-01")
+    assert historical._payout_frequency([t0 + 30 * i * day for i in range(6)]) == "monthly"
+    assert historical._payout_frequency([t0 + 91 * i * day for i in range(4)]) == "quarterly"
+    assert historical._payout_frequency([t0 + 182 * i * day for i in range(3)]) == "semi-annual"
+    assert historical._payout_frequency([t0 + 365 * i * day for i in range(3)]) == "annual"
+    assert historical._payout_frequency([t0]) == "annual"
+    assert historical._payout_frequency([]) == "irregular"
 
 
 async def test_get_dividends_no_data():

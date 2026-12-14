@@ -68,9 +68,7 @@ class TestSkillDirectories:
 
         for skill_dir in skills_dir.iterdir():
             if skill_dir.is_dir() and not skill_dir.name.startswith("."):
-                assert (skill_dir / "SKILL.md").exists(), (
-                    f"Skill directory '{skill_dir.name}' is missing SKILL.md"
-                )
+                assert (skill_dir / "SKILL.md").exists(), f"Skill directory '{skill_dir.name}' is missing SKILL.md"
 
 
 class TestHooksLayout:
@@ -83,9 +81,17 @@ class TestHooksLayout:
         assert "hooks" in data
         assert isinstance(data["hooks"], dict), "hooks must be a dict keyed by event name"
 
-        valid_events = {"PreToolUse", "PostToolUse", "Stop", "SubagentStop",
-                        "SessionStart", "SessionEnd", "UserPromptSubmit",
-                        "PreCompact", "Notification"}
+        valid_events = {
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+            "SubagentStop",
+            "SessionStart",
+            "SessionEnd",
+            "UserPromptSubmit",
+            "PreCompact",
+            "Notification",
+        }
         for event, matchers in data["hooks"].items():
             assert event in valid_events, f"Unknown hook event: {event}"
             assert isinstance(matchers, list), f"hooks[{event}] must be a list of matcher objects"
@@ -115,6 +121,4 @@ class TestHooksLayout:
                     parts = cmd_resolved.split()
                     script = parts[-1] if len(parts) > 1 else parts[0]
                     script_path = Path(script)
-                    assert script_path.exists(), (
-                        f"Hook in {event} references missing script: {script}"
-                    )
+                    assert script_path.exists(), f"Hook in {event} references missing script: {script}"

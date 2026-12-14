@@ -5,8 +5,8 @@ yfinance fails or returns empty data.
 """
 
 import asyncio
-from datetime import datetime, timedelta
 
+import pandas as pd
 import yfinance
 
 from terminalq import cache
@@ -57,6 +57,23 @@ async def _fetch_yfinance_historical(symbol: str, period: str, interval: str) ->
     }
 
 
+def _payout_frequency(dates: list) -> str:
+    """Classify payout frequency from the median gap between payments."""
+    if len(dates) < 2:
+        return "irregular" if not dates else "annual"
+    gaps = sorted((b - a).days for a, b in zip(dates, dates[1:]))
+    median = gaps[len(gaps) // 2] if len(gaps) % 2 else (gaps[len(gaps) // 2 - 1] + gaps[len(gaps) // 2]) / 2
+    if median <= 45:
+        return "monthly"
+    if median <= 135:
+        return "quarterly"
+    if median <= 270:
+        return "semi-annual"
+    if median <= 450:
+        return "annual"
+    return "irregular"
+
+
 async def _fetch_yfinance_dividends(symbol: str, years: int) -> dict:
     """Attempt to fetch dividend data from yfinance.
 
@@ -76,9 +93,10 @@ async def _fetch_yfinance_dividends(symbol: str, years: int) -> dict:
             "source": "yahoo_finance",
         }
 
-    # Filter to last N years
-    cutoff = datetime.now() - timedelta(days=years * 365)
-    div_series = div_series[div_series.index >= cutoff]
+    # Filter to last N years. yfinance returns exchange-local tz-aware dates;
+    # build the cutoff in the index's own timezone (None for naive indexes).
+    now = pd.Timestamp.now(tz=div_series.index.tz)
+    div_series = div_series[div_series.index >= now - pd.Timedelta(days=years * 365)]
 
     dividends = [
         {
@@ -88,23 +106,10 @@ async def _fetch_yfinance_dividends(symbol: str, years: int) -> dict:
         for idx, amount in div_series.items()
     ]
 
-    # Calculate annual dividend from the last 4 payments
-    recent = div_series.tail(4)
-    annual_dividend = round(float(recent.sum()), 4)
-
-    # Determine payout frequency from the number of payments in the most
-    # recent full calendar year (or all available data if less).
-    payments_per_year = len(div_series) / max(years, 1)
-    if payments_per_year >= 11:
-        payout_frequency = "monthly"
-    elif payments_per_year >= 3.5:
-        payout_frequency = "quarterly"
-    elif payments_per_year >= 1.5:
-        payout_frequency = "semi-annual"
-    elif payments_per_year >= 0.5:
-        payout_frequency = "annual"
-    else:
-        payout_frequency = "irregular"
+    # Trailing-twelve-month (TTM) dividend: payments in the last 365 days.
+    ttm = div_series[div_series.index > now - pd.Timedelta(days=365)]
+    annual_dividend = round(float(ttm.sum()), 4)
+    payout_frequency = _payout_frequency(list(div_series.index))
 
     # Calculate dividend yield using current price
     current_price = None

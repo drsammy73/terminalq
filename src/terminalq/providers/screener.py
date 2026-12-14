@@ -22,7 +22,7 @@ async def get_sp500_components() -> list[dict]:
 
     Fetches from the datahub CSV and caches for CACHE_TTL_SP500_LIST (7 days).
     """
-    cache_key = "screener_sp500_list"
+    cache_key = "screener_sp500_list_v2"  # v2: caches built before the column fix had blank sectors
     cached = cache.get(cache_key)
     if cached:
         log.debug("Cache hit: %s", cache_key)
@@ -48,8 +48,9 @@ async def get_sp500_components() -> list[dict]:
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
         symbol = row.get("Symbol", "").strip()
-        name = row.get("Name", "").strip()
-        sector = row.get("Sector", "").strip()
+        # The datahub CSV renamed Name/Sector to Security/GICS Sector; accept both.
+        name = (row.get("Security") or row.get("Name") or "").strip()
+        sector = (row.get("GICS Sector") or row.get("Sector") or "").strip()
         if symbol:
             components.append(
                 {

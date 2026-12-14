@@ -7,7 +7,7 @@ arguments:
     required: false
 ---
 
-If specific symbol(s) provided ("$ARGUMENTS"), use `terminalq_get_crypto_quote` for a single symbol or `terminalq_get_crypto_batch` for multiple.
+If specific symbol(s) provided ("$ARGUMENTS"), use `terminalq_get_crypto` for a single symbol or `terminalq_get_crypto_batch` for multiple.
 
 If no symbol provided, fetch the default set: BTC, ETH, SOL, ADA, AVAX, LINK, DOT, UNI.
 

@@ -43,12 +43,12 @@ Bloomberg-style financial terminal for portfolio intelligence, built as a Claude
   - `search.py` — Web search (Brave Search API)
   - `portfolio.py` — Portfolio/watchlist parser (reads from `~/.terminalq/`)
 - **Analytics** (`src/terminalq/analytics/`):
-  - `risk.py` — Sharpe, Sortino, max drawdown, VaR, beta vs SPY
+  - `risk.py` — Sharpe, Sortino, max drawdown, VaR/CVaR, beta vs SPY (date-aligned returns; see `docs/api-reference.md`)
   - `allocation.py` — Asset class breakdown, concentration risk
 - **Charts**: `src/terminalq/charts.py` — Sparklines, line/candlestick charts, heatmaps, allocation bars
 - **Infrastructure**: `cache.py`, `rate_limiter.py`, `logging_config.py`, `config.py`
 - **Commands**: `commands/` — 30 slash commands
-- **Tests**: `tests/` — 48 tests (pytest)
+- **Tests**: `tests/` — 330+ tests (pytest), including contract tests that every `terminalq_*` tool named in a command or skill exists
 - **Docs**: `docs/` — API reference, provider/command guides, config reference
 
 ## API Keys
@@ -151,4 +151,7 @@ These conventions were established from code review feedback and must be followe
 - **Audit decorator captures all args.** The `@audited` wrapper uses `inspect.signature` + `bind()` to log both positional and keyword arguments. Do not rely on `kwargs` alone.
 - **Hooks must exit non-zero to block.** Claude Code Stop hooks only enforce when the script exits non-zero. Use `exit 2` for quality gate failures.
 - **Output contracts.** All 6 skills reference `docs/output-contracts.md`. Every financial skill output must include a **Data Freshness** table and **Disclaimer**. See the contracts doc for required sections per skill.
+- **Risk math is date-aligned.** Never combine return series by list position; key returns by date (`risk._dated_returns`) and align on dates. Sortino's downside deviation divides by all periods, not only losing ones.
+- **Cache keys include input fingerprints.** Analytics caches keyed on portfolio files include the file's mtime/size so edits take effect immediately.
+- **Lint and format gate CI.** Run `uvx ruff check . && uvx ruff format --check .` before pushing; CI also enforces `uv sync --locked`.
 - **Screener completeness.** `is_complete` in screener results compares `matches_after_all` against `matches_after_sector` (not `len(results)`) to correctly flag when the profile fetch threshold caused partial results.

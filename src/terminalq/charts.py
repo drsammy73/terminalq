@@ -14,7 +14,7 @@ SPARK_CHARS = "▁▂▃▄▅▆▇█"
 def sparkline(data: list[float], label: str = "") -> str:
     """Map values to 8 Unicode block characters.
 
-    Handles: all equal -> all ▄, <2 points -> raw value.
+    Handles: all equal -> all ▅ (mid level), <2 points -> raw value.
     """
     if not data:
         return f"{label} (no data)" if label else "(no data)"
@@ -26,7 +26,7 @@ def sparkline(data: list[float], label: str = "") -> str:
     lo, hi = min(data), max(data)
 
     if lo == hi:
-        mid = SPARK_CHARS[len(SPARK_CHARS) // 2]  # ▄
+        mid = SPARK_CHARS[len(SPARK_CHARS) // 2]  # ▅
         line = mid * len(data)
     else:
         span = hi - lo
@@ -60,8 +60,8 @@ def line_chart(
     plot_labels = None
     if labels:
         if len(data) > 60:
-            step = max(1, len(labels) // 60)
-            plot_labels = labels[::step][: len(plot_data)]
+            # Same indices as the data, so the first/last labels match the plotted points.
+            plot_labels = _downsample(labels, len(plot_data))
         else:
             plot_labels = list(labels)
 
@@ -264,10 +264,7 @@ def comparison_chart(
 
     # X-axis labels
     if labels and len(labels) >= 2:
-        ds_labels = labels
-        if len(labels) > 60:
-            step = max(1, len(labels) // 60)
-            ds_labels = labels[::step][:min_len]
+        ds_labels = _downsample(labels, min_len) if len(labels) > min_len else labels
         if len(ds_labels) >= 2:
             parts.append(f"  {ds_labels[0]}{'':>{40}}{ds_labels[-1]}")
 
@@ -403,11 +400,13 @@ def heatmap(data: dict[str, float], title: str = "") -> str:
     return "\n".join(parts)
 
 
-def _downsample(data: list[float], target_len: int) -> list[float]:
-    """Pick evenly-spaced points to reduce data to target_len."""
+def _downsample(data: list, target_len: int) -> list:
+    """Pick evenly-spaced points (always keeping first and last) to reduce data to target_len."""
     n = len(data)
     if n <= target_len:
         return list(data)
+    if target_len < 2:
+        return [data[-1]]
 
     indices = [int(i * (n - 1) / (target_len - 1)) for i in range(target_len)]
     return [data[i] for i in indices]

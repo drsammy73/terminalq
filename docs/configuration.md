@@ -20,6 +20,12 @@ All configuration lives in `src/terminalq/config.py`. Environment variables are 
 |----------|----------|---------|-------------|
 | `SEC_USER_AGENT` | No | `"TerminalQ user@example.com"` | User-Agent header for SEC requests (SEC requires identification) |
 
+### Risk Analytics
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `RISK_FREE_RATE` | No | `0.045` | Annual risk-free rate used when the live 3-month T-bill rate (FRED `DTB3`) is unavailable |
+
 ### Directories
 
 | Variable | Required | Default | Description |
@@ -35,6 +41,7 @@ The config module loads environment variables at import time:
 
 ```python
 from dotenv import load_dotenv
+
 load_dotenv(Path.home() / ".env", override=True)
 ```
 

@@ -114,7 +114,8 @@ async def test_missing_key_uses_csv(monkeypatch):
         result = await fred.get_series("10y_yield", limit=5)
 
     assert calls[0][0] == fred.CSV_URL
-    assert calls[0][1]["params"] == {"id": "DGS10"}
+    assert calls[0][1]["params"]["id"] == "DGS10"
+    assert "cosd" in calls[0][1]["params"]  # windowed download
     assert "api_key" not in str(calls)
     assert result["source"] == "fred_csv"
     assert result["latest_value"] == 4.93

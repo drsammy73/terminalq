@@ -15,3 +15,5 @@ reference/accounts.md
 reference/watchlist.md
 reference/etf-classifications.md
 .DS_Store
+.coverage
+htmlcov/

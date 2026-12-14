@@ -3,7 +3,7 @@ name: tq-allocation
 description: Analyze portfolio allocation by asset class, region, and style
 ---
 
-Use `terminalq_compute_allocation` to analyze the portfolio breakdown.
+Use `terminalq_get_allocation` to analyze the portfolio breakdown.
 
 Present the allocation report with:
 

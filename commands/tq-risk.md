@@ -7,16 +7,21 @@ arguments:
     required: false
 ---
 
-Use `terminalq_compute_portfolio_risk` with the specified period (default "1y").
+Use `terminalq_get_risk_metrics` with the specified period (default "1y").
 
 Present the risk report showing:
 
-- **Return**: Annualized return vs SPY benchmark
-- **Volatility**: Annualized standard deviation
-- **Sharpe Ratio**: Risk-adjusted return (>1 good, >2 excellent)
-- **Sortino Ratio**: Downside risk-adjusted return
+- **Return**: Total and annualized return over the window (`start_date` to `end_date`)
+- **Volatility**: Annualized standard deviation of daily returns
+- **Sharpe Ratio**: Excess return per unit of volatility (>1 good, >2 excellent)
+- **Sortino Ratio**: Excess return per unit of downside deviation
 - **Max Drawdown**: Worst peak-to-trough decline
-- **VaR (95%)**: Expected worst daily loss 19 out of 20 days
+- **VaR (95%)**: One-day loss not exceeded on 19 of 20 days (`var_95`, a negative return)
+- **CVaR (95%)**: Average loss on the worst 5% of days (`cvar_95`)
 - **Beta vs SPY**: Market sensitivity (1.0 = market, <1 defensive, >1 aggressive)
+- **Risk-free rate**: The rate used and its source (`risk_free_source`)
+
+State data quality: if `missing_symbols` is non-empty or `weight_analyzed_pct` is below 100,
+say which holdings were left out and what share of the portfolio was analyzed.
 
 End with a 2-3 sentence risk assessment of the portfolio.

@@ -49,9 +49,7 @@ class TestSkillFrontmatter:
 
     def test_description_length(self, skill):
         desc = skill["frontmatter"].get("description", "")
-        assert len(desc) >= 100, (
-            f"{skill['name']}: description is {len(desc)} chars, need ≥100 for effective matching"
-        )
+        assert len(desc) >= 100, f"{skill['name']}: description is {len(desc)} chars, need ≥100 for effective matching"
 
 
 class TestSkillBody:
@@ -85,9 +83,7 @@ class TestSkillBody:
 
     def test_has_failure_modes(self, skill):
         body = skill["body"].lower()
-        assert "failure mode" in body or "## failure" in body, (
-            f"{skill['name']}: missing Failure Modes section"
-        )
+        assert "failure mode" in body or "## failure" in body, f"{skill['name']}: missing Failure Modes section"
 
     def test_has_when_not_to_use(self, skill):
         body = skill["body"].lower()

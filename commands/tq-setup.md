@@ -24,7 +24,7 @@ Show the user a status summary like:
 TerminalQ Setup Status
 ──────────────────────
 FINNHUB_API_KEY:  [found] or [MISSING - required]
-FRED_API_KEY:     [found] or [MISSING - required]
+FRED_API_KEY:     [found] or [MISSING - optional, CSV fallback]
 BRAVE_API_KEY:    [found] or [not set - optional]
 POLYGON_API_KEY:  [found] or [not set - optional]
 SEC_USER_AGENT:   [found] or [using default]
@@ -76,7 +76,7 @@ To get your free API key:
 
 Then use AskUserQuestion to ask: "Paste your FRED API key (or choose 'Skip' to set it up later)"
 - Option 1: "I have my key ready" — then prompt them to enter it
-- Option 2: "Skip for now" — move on, warn that economic data/yield curve/forex won't work
+- Option 2: "Skip for now" — move on; economic data, yield curve and forex still work through FRED's public CSV feed, without series titles and units
 
 ## Step 3: Optional keys
 

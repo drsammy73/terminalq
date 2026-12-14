@@ -12,13 +12,13 @@ if [[ -z "${FINNHUB_API_KEY:-}" ]]; then
     ERRORS+=("FINNHUB_API_KEY is not set — quotes, news, earnings, and ratings will fail")
 fi
 
-if [[ -z "${FRED_API_KEY:-}" ]]; then
-    ERRORS+=("FRED_API_KEY is not set — macro dashboard, yield curve, and economic data will fail")
-fi
-
 # --- Optional keys ---
 if [[ -z "${POLYGON_API_KEY:-}" ]]; then
     WARNINGS+=("POLYGON_API_KEY not set — Polygon.io fallback unavailable (not required)")
+fi
+
+if [[ -z "${FRED_API_KEY:-}" ]]; then
+    WARNINGS+=("FRED_API_KEY not set — economic data uses FRED's public CSV feed (no series titles/units)")
 fi
 
 if [[ -z "${BRAVE_API_KEY:-}" ]]; then

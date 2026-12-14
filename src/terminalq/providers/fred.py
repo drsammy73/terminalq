@@ -1,6 +1,8 @@
 """FRED (Federal Reserve Economic Data) provider — economic indicators and dashboard."""
 
 import asyncio
+import csv
+import io
 
 import httpx
 
@@ -9,6 +11,9 @@ from terminalq.config import CACHE_TTL_ECONOMIC, CACHE_TTL_ECONOMIC_INTRADAY, FR
 from terminalq.logging_config import log
 
 BASE_URL = "https://api.stlouisfed.org/fred"
+# Public, keyless CSV download of any FRED series. Used when FRED_API_KEY is not set,
+# so economic, yield-curve and forex tools still work without a key.
+CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 
 SERIES_MAP = {
     "gdp": "GDP",
@@ -38,6 +43,97 @@ def _resolve_series_id(series_id: str) -> str:
     return SERIES_MAP.get(series_id.lower(), series_id)
 
 
+async def _fetch_api(client: httpx.AsyncClient, series_id: str, limit: int) -> tuple[list[dict], dict]:
+    """Fetch observations (newest first) and series metadata from the FRED API."""
+    obs_resp, info_resp = await asyncio.gather(
+        client.get(
+            f"{BASE_URL}/series/observations",
+            params={
+                "series_id": series_id,
+                "api_key": FRED_API_KEY,
+                "file_type": "json",
+                "sort_order": "desc",
+                "limit": limit,
+            },
+            timeout=10,
+        ),
+        client.get(
+            f"{BASE_URL}/series",
+            params={"series_id": series_id, "api_key": FRED_API_KEY, "file_type": "json"},
+            timeout=10,
+        ),
+    )
+    obs_resp.raise_for_status()
+    info_resp.raise_for_status()
+    serieses = info_resp.json().get("seriess", [])
+    info = serieses[0] if serieses else {}
+    return _parse_observations(obs_resp.json().get("observations", [])), info
+
+
+async def _fetch_csv(client: httpx.AsyncClient, series_id: str, limit: int) -> tuple[list[dict], dict]:
+    """Fetch observations (newest first) from FRED's public CSV download (no key needed).
+
+    The CSV carries no title/units metadata, so the info dict is empty.
+    """
+    resp = await client.get(CSV_URL, params={"id": series_id}, timeout=15)
+    resp.raise_for_status()
+    rows = list(csv.reader(io.StringIO(resp.text)))
+    if not rows or len(rows[0]) < 2 or rows[0][1].strip().upper() != series_id.upper():
+        # FRED answers an unknown series with an HTML page, not a CSV.
+        raise ValueError(f"Unknown FRED series: {series_id}")
+    raw = [{"date": r[0], "value": r[1]} for r in rows[1:] if len(r) >= 2]
+    raw.reverse()
+    return _parse_observations(raw)[:limit], {}
+
+
+def _parse_observations(raw: list[dict]) -> list[dict]:
+    """Convert raw observations to floats, skipping missing values ("." or empty)."""
+    observations = []
+    for obs in raw:
+        raw_value = obs.get("value", ".")
+        if raw_value in (".", ""):
+            continue
+        try:
+            observations.append({"date": obs["date"], "value": float(raw_value)})
+        except (ValueError, KeyError):
+            continue
+    return observations
+
+
+async def _fetch(series_id: str, limit: int) -> tuple[list[dict], dict, str]:
+    """Fetch a series via the API if a key is configured, else via the public CSV.
+
+    Returns (observations newest-first, series info, source label).
+    Raises httpx errors or ValueError; callers turn them into error dicts.
+    """
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        if FRED_API_KEY:
+            obs, info = await _fetch_api(client, series_id, limit)
+            return obs, info, "fred"
+        obs, info = await _fetch_csv(client, series_id, limit)
+        return obs, info, "fred_csv"
+
+
+def _error(exc: Exception, label: str) -> dict:
+    """Map a fetch exception to TerminalQ's standard error dict."""
+    if isinstance(exc, httpx.TimeoutException):
+        log.warning("FRED timeout for %s", label)
+        return {"error": "Request timed out", "source": "fred"}
+    if isinstance(exc, httpx.HTTPStatusError):
+        log.warning("FRED HTTP %d for %s: %s", exc.response.status_code, label, exc.response.text[:200])
+        return {
+            "error": f"HTTP {exc.response.status_code}",
+            "detail": exc.response.text[:300],
+            "series": label,
+            "source": "fred",
+        }
+    if isinstance(exc, httpx.ConnectError):
+        log.error("FRED connection failed for %s", label)
+        return {"error": "Connection failed", "source": "fred"}
+    log.warning("FRED error for %s: %s", label, exc)
+    return {"error": str(exc), "series": label, "source": "fred"}
+
+
 async def get_series(series_id: str, limit: int = 12) -> dict:
     """Get observations for a FRED series.
 
@@ -48,12 +144,6 @@ async def get_series(series_id: str, limit: int = 12) -> dict:
     Returns:
         Dict with series metadata, latest value, and observations list.
     """
-    if not FRED_API_KEY:
-        return {
-            "error": "FRED_API_KEY not configured. Get a free key at https://fred.stlouisfed.org/docs/api/api_key.html",
-            "source": "fred",
-        }
-
     resolved_id = _resolve_series_id(series_id)
     log.info("FRED get_series: series=%s resolved=%s", series_id, resolved_id)
     cache_key = f"fred_{resolved_id}_{limit}"
@@ -65,73 +155,13 @@ async def get_series(series_id: str, limit: int = 12) -> dict:
     ttl = CACHE_TTL_ECONOMIC_INTRADAY if resolved_id in INTRADAY_SERIES else CACHE_TTL_ECONOMIC
 
     try:
-        async with httpx.AsyncClient() as client:
-            obs_resp, info_resp = await asyncio.gather(
-                client.get(
-                    f"{BASE_URL}/series/observations",
-                    params={
-                        "series_id": resolved_id,
-                        "api_key": FRED_API_KEY,
-                        "file_type": "json",
-                        "sort_order": "desc",
-                        "limit": limit,
-                    },
-                    timeout=10,
-                ),
-                client.get(
-                    f"{BASE_URL}/series",
-                    params={
-                        "series_id": resolved_id,
-                        "api_key": FRED_API_KEY,
-                        "file_type": "json",
-                    },
-                    timeout=10,
-                ),
-            )
-            obs_resp.raise_for_status()
-            info_resp.raise_for_status()
-            obs_data = obs_resp.json()
-            info_data = info_resp.json()
-    except httpx.TimeoutException:
-        log.warning("FRED timeout for series %s", resolved_id)
-        return {"error": "Request timed out", "source": "fred"}
-    except httpx.HTTPStatusError as e:
-        log.warning("FRED HTTP %d for series %s: %s", e.response.status_code, resolved_id, e.response.text[:200])
-        return {
-            "error": f"HTTP {e.response.status_code}",
-            "detail": e.response.text[:300],
-            "series": resolved_id,
-            "source": "fred",
-        }
-    except httpx.ConnectError:
-        log.error("FRED connection failed for series %s", resolved_id)
-        return {"error": "Connection failed", "source": "fred"}
-
-    # Parse series info
-    series_info = {}
-    serieses = info_data.get("seriess", [])
-    if serieses:
-        series_info = serieses[0]
+        observations, series_info, source = await _fetch(resolved_id, limit)
+    except (httpx.HTTPError, ValueError) as e:
+        return _error(e, resolved_id)
 
     title = series_info.get("title", "")
     frequency = series_info.get("frequency", "")
     units = series_info.get("units", "")
-
-    # Parse observations — skip entries where value is "."
-    observations = []
-    for obs in obs_data.get("observations", []):
-        raw_value = obs.get("value", ".")
-        if raw_value == ".":
-            continue
-        try:
-            observations.append(
-                {
-                    "date": obs["date"],
-                    "value": float(raw_value),
-                }
-            )
-        except (ValueError, KeyError):
-            continue
 
     latest_value = observations[0]["value"] if observations else None
     latest_date = observations[0]["date"] if observations else None
@@ -144,7 +174,7 @@ async def get_series(series_id: str, limit: int = 12) -> dict:
         "latest_value": latest_value,
         "latest_date": latest_date,
         "observations": observations,
-        "source": "fred",
+        "source": source,
     }
     cache.set(cache_key, result, ttl)
     return result
@@ -157,12 +187,6 @@ async def get_economic_dashboard() -> dict:
         Dict with an 'indicators' mapping containing latest/previous values
         and change for each indicator.
     """
-    if not FRED_API_KEY:
-        return {
-            "error": "FRED_API_KEY not configured. Get a free key at https://fred.stlouisfed.org/docs/api/api_key.html",
-            "source": "fred",
-        }
-
     cache_key = "fred_dashboard"
     cached = cache.get(cache_key)
     if cached:
@@ -219,7 +243,7 @@ async def get_economic_dashboard() -> dict:
 
     result = {
         "indicators": indicators,
-        "source": "fred",
+        "source": "fred" if FRED_API_KEY else "fred_csv",
     }
     # Only cache if at least one indicator succeeded
     has_data = any("latest_value" in v for v in indicators.values() if isinstance(v, dict))
@@ -257,12 +281,6 @@ async def get_forex(pair: str, limit: int = 30) -> dict:
     Returns:
         Dict with latest rate, observations, and change info.
     """
-    if not FRED_API_KEY:
-        return {
-            "error": "FRED_API_KEY not configured. Get a free key at https://fred.stlouisfed.org/docs/api/api_key.html",
-            "source": "fred",
-        }
-
     resolved_id = FOREX_SERIES_MAP.get(pair.lower(), pair)
     log.info("FRED get_forex: pair=%s resolved=%s", pair, resolved_id)
 
@@ -273,67 +291,12 @@ async def get_forex(pair: str, limit: int = 30) -> dict:
         return cached
 
     try:
-        async with httpx.AsyncClient() as client:
-            obs_resp, info_resp = await asyncio.gather(
-                client.get(
-                    f"{BASE_URL}/series/observations",
-                    params={
-                        "series_id": resolved_id,
-                        "api_key": FRED_API_KEY,
-                        "file_type": "json",
-                        "sort_order": "desc",
-                        "limit": limit,
-                    },
-                    timeout=10,
-                ),
-                client.get(
-                    f"{BASE_URL}/series",
-                    params={
-                        "series_id": resolved_id,
-                        "api_key": FRED_API_KEY,
-                        "file_type": "json",
-                    },
-                    timeout=10,
-                ),
-            )
-            obs_resp.raise_for_status()
-            info_resp.raise_for_status()
-            obs_data = obs_resp.json()
-            info_data = info_resp.json()
-    except httpx.TimeoutException:
-        log.warning("FRED timeout for forex %s", resolved_id)
-        return {"error": "Request timed out", "source": "fred"}
-    except httpx.HTTPStatusError as e:
-        log.warning("FRED HTTP %d for forex %s", e.response.status_code, resolved_id)
-        return {"error": f"HTTP {e.response.status_code}", "source": "fred"}
-    except httpx.ConnectError:
-        log.error("FRED connection failed for forex %s", resolved_id)
-        return {"error": "Connection failed", "source": "fred"}
-
-    # Parse series info
-    series_info = {}
-    serieses = info_data.get("seriess", [])
-    if serieses:
-        series_info = serieses[0]
+        observations, series_info, source = await _fetch(resolved_id, limit)
+    except (httpx.HTTPError, ValueError) as e:
+        return _error(e, resolved_id)
 
     title = series_info.get("title", "")
     units = series_info.get("units", "")
-
-    # Parse observations
-    observations = []
-    for obs in obs_data.get("observations", []):
-        raw_value = obs.get("value", ".")
-        if raw_value == ".":
-            continue
-        try:
-            observations.append(
-                {
-                    "date": obs["date"],
-                    "value": float(raw_value),
-                }
-            )
-        except (ValueError, KeyError):
-            continue
 
     latest_value = observations[0]["value"] if observations else None
     latest_date = observations[0]["date"] if observations else None
@@ -357,7 +320,7 @@ async def get_forex(pair: str, limit: int = 30) -> dict:
         "change": change,
         "change_pct": change_pct,
         "observations": observations,
-        "source": "fred",
+        "source": source,
     }
     cache.set(cache_key, result, CACHE_TTL_ECONOMIC_INTRADAY)
     return result

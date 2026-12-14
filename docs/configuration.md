@@ -11,7 +11,7 @@ All configuration lives in `src/terminalq/config.py`. Environment variables are 
 | Variable | Required | Description | Where to Get |
 |----------|----------|-------------|-------------|
 | `FINNHUB_API_KEY` | Yes | Finnhub API key (free tier, 60 calls/min) | [finnhub.io/register](https://finnhub.io/register) |
-| `FRED_API_KEY` | Yes | FRED API key (free, 120 calls/min) | [fred.stlouisfed.org/docs/api/api_key.html](https://fred.stlouisfed.org/docs/api/api_key.html) |
+| `FRED_API_KEY` | No | FRED API key (free, 120 calls/min). Without it, FRED data comes from the public CSV feed (no titles/units) | [fred.stlouisfed.org/docs/api/api_key.html](https://fred.stlouisfed.org/docs/api/api_key.html) |
 | `BRAVE_API_KEY` | No | Brave Search API key (reserved for Phase 2) | [brave.com/search/api](https://brave.com/search/api/) |
 
 ### SEC EDGAR

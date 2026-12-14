@@ -113,3 +113,27 @@ async def test_market_cap_filter():
     assert result["matches_after_all_filters"] == 1
     assert result["results"][0]["symbol"] == "AAPL"
     assert result["filters_applied"]["min_market_cap"] == 2900000
+
+
+async def test_components_parse_current_gics_columns(monkeypatch, tmp_cache_dir):
+    """The datahub CSV now uses Security / GICS Sector column names."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from terminalq.providers import screener
+
+    csv_text = (
+        "Symbol,Security,GICS Sector,GICS Sub-Industry\n"
+        "AAPL,Apple Inc.,Information Technology,Technology Hardware\n"
+        "JPM,JPMorgan Chase,Financials,Diversified Banks\n"
+    )
+    resp = MagicMock(text=csv_text, raise_for_status=MagicMock())
+    client = AsyncMock()
+    client.get = AsyncMock(return_value=resp)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(screener.httpx, "AsyncClient", lambda *a, **k: client)
+
+    comps = await screener.get_sp500_components()
+    assert comps[0] == {"symbol": "AAPL", "name": "Apple Inc.", "sector": "Information Technology"}
+    result = await screener.screen_stocks(sector="technology")
+    assert [r["symbol"] for r in result["results"]] == ["AAPL"]

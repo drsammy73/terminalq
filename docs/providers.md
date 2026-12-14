@@ -9,7 +9,7 @@ Providers are data source adapters in `src/terminalq/providers/`. Each provider 
 | `finnhub.py` | Finnhub API | Yes (`FINNHUB_API_KEY`) | 60/min |
 | `historical.py` | Yahoo Finance (yfinance) | No | None (library-managed) |
 | `edgar.py` | SEC EDGAR XBRL | No (uses User-Agent) | 10/sec (600/min) |
-| `fred.py` | FRED API | Yes (`FRED_API_KEY`) | 120/min |
+| `fred.py` | FRED API / public CSV | Optional (`FRED_API_KEY`) | 120/min |
 | `technical.py` | Computed from historical data | No | N/A |
 | `screener.py` | Datahub CSV + Finnhub | Inherits Finnhub | Inherits Finnhub |
 | `portfolio.py` | Local markdown files | No | N/A |

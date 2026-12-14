@@ -474,7 +474,7 @@ You can also pass any FRED series ID directly (e.g., `"M2SL"` for M2 money suppl
 }
 ```
 
-**Data source:** FRED API (`api.stlouisfed.org`)
+**Data source:** FRED API (`api.stlouisfed.org`), or FRED's public CSV feed (`fred.stlouisfed.org`) when `FRED_API_KEY` is not set (`source: "fred_csv"`; `title`, `frequency` and `units` are empty)
 **Cache TTL:** 3600 seconds / 1 hour (CACHE_TTL_ECONOMIC), or 300 seconds / 5 minutes for intraday series like yields and fed funds (CACHE_TTL_ECONOMIC_INTRADAY)
 
 ---

@@ -64,14 +64,14 @@ Add your API keys to `~/.env`:
 
 ```bash
 FINNHUB_API_KEY="your_finnhub_key"    # Required — https://finnhub.io/register
-FRED_API_KEY="your_fred_key"          # Required — https://fred.stlouisfed.org/docs/api/api_key.html
+FRED_API_KEY="your_fred_key"          # Optional (keyless CSV fallback) — https://fred.stlouisfed.org/docs/api/api_key.html
 BRAVE_API_KEY="your_brave_key"        # Optional — https://brave.com/search/api/
 ```
 
 | Provider | Required | Free Tier | What It Powers |
 |----------|----------|-----------|---------------|
 | [Finnhub](https://finnhub.io/register) | Yes | 60 calls/min | Quotes, profiles, news, earnings, analyst ratings |
-| [FRED](https://fred.stlouisfed.org/docs/api/api_key.html) | Yes | 120 calls/min | Economic indicators, yield curve, forex |
+| [FRED](https://fred.stlouisfed.org/docs/api/api_key.html) | Optional | 120 calls/min | Economic indicators, yield curve, forex |
 | [Brave Search](https://brave.com/search/api/) | No | 2,000 calls/mo | Web search for research |
 | SEC EDGAR | No key needed | 10 req/sec | Financial statements, SEC filings |
 | Yahoo Finance | No key needed | Via yfinance | Historical prices, dividends |

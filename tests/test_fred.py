@@ -87,13 +87,79 @@ async def test_alias_resolution(monkeypatch):
     assert result["series_id"] == "GDP"
 
 
-async def test_missing_key(monkeypatch):
-    """Missing FRED_API_KEY returns an error dict."""
-    monkeypatch.setattr("terminalq.providers.fred.FRED_API_KEY", "")
+def _csv_client(text, status_code=200):
+    """Mock AsyncClient whose GET returns the given CSV body."""
+    resp = _mock_response({}, status_code)
+    resp.text = text
+    calls = []
 
-    result = await fred.get_series("GDP")
+    async def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return resp
+
+    client = AsyncMock()
+    client.get = mock_get
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    return client, calls
+
+
+async def test_missing_key_uses_csv(monkeypatch):
+    """Without FRED_API_KEY, data comes from the public CSV feed, newest first."""
+    monkeypatch.setattr("terminalq.providers.fred.FRED_API_KEY", "")
+    csv_text = "observation_date,DGS10\n2026-12-08,4.90\n2026-12-09,\n2026-12-10,4.93\n"
+    client, calls = _csv_client(csv_text)
+
+    with patch("terminalq.providers.fred.httpx.AsyncClient", return_value=client):
+        result = await fred.get_series("10y_yield", limit=5)
+
+    assert calls[0][0] == fred.CSV_URL
+    assert calls[0][1]["params"] == {"id": "DGS10"}
+    assert "api_key" not in str(calls)
+    assert result["source"] == "fred_csv"
+    assert result["latest_value"] == 4.93
+    assert result["latest_date"] == "2026-12-10"
+    # Blank (missing) value skipped, order newest first
+    assert [o["date"] for o in result["observations"]] == ["2026-12-10", "2026-12-08"]
+    assert result["title"] == ""
+
+
+async def test_missing_key_csv_limit(monkeypatch):
+    """CSV fallback honours the limit."""
+    monkeypatch.setattr("terminalq.providers.fred.FRED_API_KEY", "")
+    rows = "\n".join(f"2026-01-{d:02d},{d}" for d in range(1, 21))
+    client, _ = _csv_client(f"observation_date,UNRATE\n{rows}\n")
+
+    with patch("terminalq.providers.fred.httpx.AsyncClient", return_value=client):
+        result = await fred.get_series("UNRATE", limit=3)
+
+    assert [o["value"] for o in result["observations"]] == [20.0, 19.0, 18.0]
+
+
+async def test_missing_key_csv_unknown_series(monkeypatch):
+    """A non-CSV answer for an unknown series becomes an error dict."""
+    monkeypatch.setattr("terminalq.providers.fred.FRED_API_KEY", "")
+    client, _ = _csv_client("<!DOCTYPE html><html></html>")
+
+    with patch("terminalq.providers.fred.httpx.AsyncClient", return_value=client):
+        result = await fred.get_series("NOPE123")
+
     assert "error" in result
-    assert "FRED_API_KEY" in result["error"]
+    assert result["source"] == "fred"
+
+
+async def test_missing_key_forex_csv(monkeypatch):
+    """Forex works through the CSV fallback and computes change."""
+    monkeypatch.setattr("terminalq.providers.fred.FRED_API_KEY", "")
+    client, _ = _csv_client("observation_date,DEXUSEU\n2026-12-09,1.0800\n2026-12-10,1.0841\n")
+
+    with patch("terminalq.providers.fred.httpx.AsyncClient", return_value=client):
+        result = await fred.get_forex("eurusd", limit=5)
+
+    assert result["source"] == "fred_csv"
+    assert result["latest_rate"] == 1.0841
+    assert result["previous_rate"] == 1.08
+    assert result["change"] == 0.0041
 
 
 async def test_dashboard(monkeypatch):

@@ -36,7 +36,7 @@ Bloomberg-style financial terminal for portfolio intelligence, built as a Claude
   - `finnhub.py` — Quotes, profiles, news, earnings, analyst ratings, economic calendar (60 req/min)
   - `historical.py` — Historical OHLCV, dividends (Yahoo Finance via yfinance)
   - `edgar.py` — Financial statements, SEC filings (EDGAR XBRL, 10 req/sec)
-  - `fred.py` — Economic indicators, macro dashboard, forex rates (FRED API, 120 req/min)
+  - `fred.py` — Economic indicators, macro dashboard, forex rates (FRED API, 120 req/min; public CSV feed when no key)
   - `technical.py` — SMA, EMA, RSI, MACD, Bollinger, ATR (computed)
   - `screener.py` — S&P 500 stock screener (cached CSV + profiles)
   - `coingecko.py` — Cryptocurrency prices (CoinGecko, free, 30 req/min)
@@ -56,7 +56,7 @@ Bloomberg-style financial terminal for portfolio intelligence, built as a Claude
 | Key | Required | Free Tier | Env Variable |
 |-----|----------|-----------|-------------|
 | Finnhub | Yes | 60 calls/min | `FINNHUB_API_KEY` |
-| FRED | Yes | 120 calls/min | `FRED_API_KEY` |
+| FRED | Optional (keyless CSV fallback) | 120 calls/min | `FRED_API_KEY` |
 | Brave Search | Optional | 2000 calls/mo | `BRAVE_API_KEY` |
 | SEC EDGAR | No key needed | User-Agent header | `SEC_USER_AGENT` |
 | Yahoo Finance | No key needed | Via yfinance | -- |
